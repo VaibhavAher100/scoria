@@ -45,6 +45,8 @@ macro_rules! log_error {
 }
 
 const READ_BUFFER_SIZE: usize = 8192;
+/// Pause after a failed accept so a persistent error cannot spin the loop.
+const ACCEPT_RETRY_DELAY: std::time::Duration = std::time::Duration::from_millis(100);
 
 /// Create a user-only (0700) directory and return the socket path inside it.
 ///
@@ -141,9 +143,20 @@ async fn accept_loop(
                 continue;
             }
             res = listener.accept() => {
-                let (stream, _addr) = res?;
+                // A failed accept (EMFILE, ECONNABORTED) or a broken client must
+                // not end the daemon: that would kill every live session.
+                let stream = match res {
+                    Ok((stream, _addr)) => stream,
+                    Err(e) => {
+                        log_error!("accept failed: {}", e);
+                        tokio::time::sleep(ACCEPT_RETRY_DELAY).await;
+                        continue;
+                    }
+                };
                 log_info!("client connected");
-                serve_connection(stream, router).await?;
+                if let Err(e) = serve_connection(stream, router).await {
+                    log_error!("connection error, treating as disconnect: {}", e);
+                }
                 // The client is gone. Detach (clear the sender) but keep the
                 // sessions alive for reconnect; detach() arms the orphan timer.
                 router.detach().await;
@@ -376,6 +389,41 @@ mod tests {
         let response = read_one_frame(&mut reader).await;
         let text = String::from_utf8_lossy(&response.payload);
         assert!(text.contains("PARSE_ERROR"), "unexpected reply: {text}");
+
+        server.abort();
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    /// A client that dies with unread data in its receive queue (an Obsidian
+    /// crash while output is in flight) makes the server's next read fail with
+    /// ECONNRESET on Linux. That read error must count as a disconnect: the
+    /// daemon keeps serving, so the next client reattaches to live sessions.
+    #[tokio::test]
+    async fn read_error_from_dead_client_keeps_daemon_serving() {
+        let path = new_socket_path().unwrap();
+        let server_path = path.clone();
+        let server = tokio::spawn(async move { serve(&server_path).await });
+
+        // First client sends a request, waits for the reply to reach its
+        // receive queue, then closes without reading it.
+        let mut c1 = connect_client(&path).await;
+        let bad = Frame::text(b"not json".to_vec()).encode().unwrap();
+        c1.write_all(&bad).await.unwrap();
+        c1.readable().await.unwrap();
+        drop(c1);
+
+        let c2 = tokio::time::timeout(Duration::from_secs(5), connect_client(&path))
+            .await
+            .expect("daemon stopped serving after a client read error");
+        let (mut reader, mut writer) = tokio::io::split(c2);
+        writer.write_all(&bad).await.unwrap();
+        let response = read_one_frame(&mut reader).await;
+        let text = String::from_utf8_lossy(&response.payload);
+        assert!(text.contains("PARSE_ERROR"), "unexpected reply: {text}");
+        assert!(
+            !server.is_finished(),
+            "serve() returned after a client read error"
+        );
 
         server.abort();
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
