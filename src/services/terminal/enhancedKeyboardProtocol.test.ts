@@ -68,6 +68,9 @@ function createProtocolHarness(overrides: Partial<EnhancedKeyboardProtocolHandle
     async readClipboardText() {
       return 'clipboard text';
     },
+    async clipboardHasImage() {
+      return false;
+    },
     async writeClipboardText(text) {
       clipboardWrites.push(text);
     },
@@ -124,6 +127,9 @@ function createWin32ProtocolHarness() {
       clearSelection() {},
       async readClipboardText() {
         return 'clipboard text';
+      },
+      async clipboardHasImage() {
+        return false;
       },
       async writeClipboardText() {},
       insertText(text) {
@@ -208,6 +214,42 @@ test('handleKeyboardEvent pastes clipboard text through the terminal write path'
   assert.deepEqual(harness.pastedTexts, ['clipboard text']);
   assert.deepEqual(harness.insertedTexts, []);
   assert.deepEqual(harness.operations, ['flush', 'paste:clipboard text']);
+});
+
+test('handleKeyboardEvent forwards Ctrl+V to the program when the clipboard holds only an image', async () => {
+  // A screenshot in the clipboard reads as empty text. A TUI such as Claude
+  // Code reads the image itself, but only if it receives the Ctrl+V key.
+  const harness = createProtocolHarness({
+    async readClipboardText() { return ''; },
+    async clipboardHasImage() { return true; },
+  });
+  const event = createKeyboardEvent('v', { ctrlKey: true });
+
+  const allowed = harness.protocol.handleKeyboardEvent(event);
+  await new Promise((resolve) => setImmediate(resolve));
+
+  assert.equal(allowed, false);
+  assert.equal(event.prevented, true);
+  assert.deepEqual(harness.pastedTexts, []);
+  assert.deepEqual(harness.queuedInput, ['\x16']);
+  assert.deepEqual(harness.operations, ['flush', 'queue:\x16', 'flush']);
+});
+
+test('handleKeyboardEvent sends nothing for Ctrl+V when the clipboard is empty', async () => {
+  // In bash, a stray Ctrl+V starts quoted insert, so an empty clipboard must
+  // not reach the shell.
+  const harness = createProtocolHarness({
+    async readClipboardText() { return ''; },
+    async clipboardHasImage() { return false; },
+  });
+  const event = createKeyboardEvent('v', { ctrlKey: true });
+
+  harness.protocol.handleKeyboardEvent(event);
+  await new Promise((resolve) => setImmediate(resolve));
+
+  assert.equal(event.prevented, true);
+  assert.deepEqual(harness.queuedInput, []);
+  assert.deepEqual(harness.operations, []);
 });
 
 test('handleKeyboardEvent pastes a newline for Shift+Enter using the bracketed paste path', () => {
@@ -408,6 +450,9 @@ test('handleKeyboardEvent allows repeat Ctrl+C keydowns while Ctrl is still held
       },
       async readClipboardText() {
         return 'clipboard text';
+      },
+      async clipboardHasImage() {
+        return false;
       },
       async writeClipboardText(text) {
         harness.clipboardWrites.push(text);

@@ -629,6 +629,19 @@ export class TerminalSettingsRenderer {
           await this.saveSettings();
         }));
 
+    // Reopen window for closed terminals (live undo close)
+    new Setting(container)
+      .setName(t('settingsDetails.terminal.reopenClosedTerminalSeconds'))
+      .setDesc(t('settingsDetails.terminal.reopenClosedTerminalSecondsDesc'))
+      .addSlider(slider => slider
+        .setLimits(0, 300, 10)
+        .setValue(this.context.plugin.settings.reopenClosedTerminalSeconds)
+        .setDynamicTooltip()
+        .onChange(async (value) => {
+          this.context.plugin.settings.reopenClosedTerminalSeconds = value;
+          await this.saveSettings();
+        }));
+
     // Startup command for each new tab
     new Setting(container)
       .setName(t('settingsDetails.terminal.startupCommand'))

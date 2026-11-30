@@ -84,6 +84,7 @@ export interface TranslationKeys {
     openTerminal: string;
     openTerminalCurrentFolder: string;
     toggleTerminal: string;
+    reopenClosedTerminal: string;
     openTerminalHere: string;
     showChangelog: string;
     terminalSearch: string;
@@ -158,6 +159,7 @@ export interface TranslationKeys {
       alwaysOnTopOpenFailed: string;
       alwaysOnTopUnavailable: string;
       alwaysOnTopRestoreFailed: string;
+      noClosedTerminal: string;
     };
     settings: {
       backgroundColorReset: string;
@@ -277,6 +279,8 @@ export interface TranslationKeys {
       copyOnSelectDesc: string;
       closeTabOnExit: string;
       closeTabOnExitDesc: string;
+      reopenClosedTerminalSeconds: string;
+      reopenClosedTerminalSecondsDesc: string;
       minimumContrastRatio: string;
       minimumContrastRatioDesc: string;
       startupCommand: string;

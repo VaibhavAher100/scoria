@@ -26,6 +26,10 @@ import type { PtyClient } from '@/services/server/ptyClient';
 import { getSelectableShellTypes } from './shellProfiles';
 import { quoteShellArgument, shellQuoteStyleFor, stripShellControlChars } from './terminalPathUtils';
 import { decideTerminalClose } from './unloadPolicy';
+import { ClosedTerminalStack } from './closedTerminals';
+
+/** How many closed terminals "Reopen closed terminal" can give back. */
+const MAX_CLOSED_TERMINALS = 10;
 
 // Preload the TerminalInstance module to avoid dynamic import latency when creating the first terminal
 let terminalInstanceModule: typeof import('./terminalInstance') | null = null;
@@ -68,6 +72,16 @@ export class TerminalService {
   // During a plugin unload: keep the daemon sessions (reload/update) or kill
   // them (user disabled the plugin). See unloadPolicy.ts (defect D1).
   private keepSessionsOnUnload = true;
+
+  // Terminals the user closed, still running for the reopen window. They stay
+  // in `terminals`, so the server keeps running while one waits here.
+  private closedTerminals = new ClosedTerminalStack<TerminalInstance>(MAX_CLOSED_TERMINALS, {
+    set: (callback, ms) => window.setTimeout(callback, ms),
+    clear: (handle) => window.clearTimeout(handle),
+  });
+
+  // createTerminal() calls in progress (not yet in `terminals`).
+  private pendingCreates = 0;
 
   constructor(
     app: App,
@@ -195,6 +209,21 @@ export class TerminalService {
     cwdOverride?: string,
     restoreWin32InputMode?: boolean,
   ): Promise<TerminalInstance> {
+    // Obsidian's own "undo close tab" restores the view state of a closed tab,
+    // with its session id. That session belongs to a parked terminal: give the
+    // parked terminal back, or its timer would later kill the visible shell.
+    if (restoreSessionId) {
+      // A parked shell that exited is left to expire; the reattach then fails
+      // and a fresh shell starts, as before.
+      const parked = this.closedTerminals.takeMatch(
+        (terminal) => terminal.getSessionId() === restoreSessionId && !terminal.hasShellExited(),
+      );
+      if (parked) return parked;
+    }
+
+    // Counted by destroyTerminal, so a parked timer that ends now does not
+    // stop the server under this new terminal.
+    this.pendingCreates += 1;
     try {
       // Ensure the server is running
       await this.serverManager.ensureServer();
@@ -276,8 +305,10 @@ export class TerminalService {
       errorLog('[TerminalService] 创建终端实例失败:', errorMessage);
       
       new Notice(t('notices.terminal.createFailed', { message: errorMessage }), 5000);
-      
+
       throw error;
+    } finally {
+      this.pendingCreates -= 1;
     }
   }
 
@@ -400,7 +431,7 @@ export class TerminalService {
       const decision = decideTerminalClose(
         this.isShuttingDown,
         this.keepSessionsOnUnload,
-        this.terminals.size - 1,
+        this.terminals.size - 1 + this.pendingCreates,
       );
       try {
         terminal.destroy(decision.keepSession);
@@ -416,6 +447,41 @@ export class TerminalService {
         }
       }
     }
+  }
+
+  /**
+   * Keep a terminal that the user closed, with its shell running, so
+   * `takeClosedTerminal` can give it back. When the reopen window ends, the
+   * terminal is destroyed like a normal close.
+   *
+   * @returns false when the caller must destroy the terminal now: an unload is
+   *   in progress, the window is 0 (off), or the shell already exited.
+   */
+  parkClosedTerminal(terminal: TerminalInstance): boolean {
+    const seconds = this.settings.reopenClosedTerminalSeconds;
+    if (this.isShuttingDown || seconds <= 0 || terminal.hasShellExited() || !this.terminals.has(terminal.id)) {
+      return false;
+    }
+    this.closedTerminals.push(terminal.id, terminal, seconds * 1000, (id) => {
+      if (!this.isShuttingDown) {
+        void this.destroyTerminal(id);
+        return;
+      }
+      // During an unload, destroyTerminal() would keep the session (keep
+      // mode), but no view claims a parked one: kill it.
+      try {
+        terminal.destroy(false);
+      } catch (error) {
+        errorLog(`[TerminalService] 销毁终端 ${id} 失败:`, error);
+      }
+      this.terminals.delete(id);
+    });
+    return true;
+  }
+
+  /** The most recently closed terminal whose shell still runs, or null. */
+  takeClosedTerminal(): TerminalInstance | null {
+    return this.closedTerminals.takeNewest((terminal) => !terminal.hasShellExited());
   }
 
   /**
@@ -440,6 +506,18 @@ export class TerminalService {
    */
   destroyAllTerminals(keepSessions = false): void {
     const failedTerminals: string[] = [];
+
+    // A closed terminal never outlives an unload: no view would claim it after
+    // a reload, so its shell would run until the daemon exits.
+    for (const terminal of this.closedTerminals.drain()) {
+      try {
+        terminal.destroy(false);
+      } catch (error) {
+        errorLog(`[TerminalService] 销毁终端 ${terminal.id} 失败:`, error);
+        failedTerminals.push(terminal.id);
+      }
+      this.terminals.delete(terminal.id);
+    }
 
     for (const [id, terminal] of this.terminals.entries()) {
       try {
