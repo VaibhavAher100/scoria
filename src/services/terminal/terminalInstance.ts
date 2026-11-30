@@ -194,6 +194,8 @@ export class TerminalInstance {
   private isDestroyed = false;
   private titleChangeCallbacks: Set<(title: string) => void> = new Set();
   private sessionExitCallbacks: Set<(code: number) => void> = new Set();
+  /** True after the daemon reports that the shell exited. */
+  private shellExited = false;
   
   // Search-related state
   private searchVisible = false;
@@ -622,6 +624,7 @@ export class TerminalInstance {
     // Handle exit events (session-level)
     this.exitUnsubscribe = this.ptyClient.onSessionExit(this.sessionId, (code: number) => {
       debugLog('[Terminal] PTY 会话退出, code:', code);
+      this.shellExited = true;
       this.xterm.write(`\r\n\x1b[33m[${t('terminalInstance.sessionEnded', { code })}]\x1b[0m\r\n`);
       this.sessionExitCallbacks.forEach((callback) => callback(code));
     });
@@ -657,6 +660,7 @@ export class TerminalInstance {
   private async initializePtySession(serverManager: ServerManager, cwd: string | undefined): Promise<void> {
     const ptyClient = serverManager.pty();
     this.resetSessionProtocolState();
+    this.shellExited = false;
     const sessionId = await ptyClient.init(this.buildPtyConfig(cwd));
     if (this.isDestroyed) {
       ptyClient.destroySession(sessionId);
@@ -735,6 +739,14 @@ export class TerminalInstance {
         this.xterm.clearSelection();
       },
       readClipboardText: () => navigator.clipboard.readText(),
+      clipboardHasImage: async () => {
+        try {
+          const items = await navigator.clipboard.read();
+          return items.some((item) => item.types.some((type) => type.startsWith('image/')));
+        } catch {
+          return false;
+        }
+      },
       writeClipboardText: (text) => navigator.clipboard.writeText(text),
       insertText: (text) => {
         if (text) {
@@ -2263,6 +2275,8 @@ export class TerminalInstance {
   getSessionId(): string | null { return this.sessionId; }
   /** Persisted next to the session id, so a reattach after a reload keeps the mode. */
   isWin32InputModeEnabled(): boolean { return this.win32InputModeEnabled; }
+
+  hasShellExited(): boolean { return this.shellExited; }
   getFitAddon(): FitAddon { return this.fitAddon; }
   getSearchAddon(): SearchAddon { return this.searchAddon; }
 

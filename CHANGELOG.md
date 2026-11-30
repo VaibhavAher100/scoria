@@ -9,7 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- "Reopen closed terminal" command: it gives back the last closed tab with its running shell and its screen, for example a `claude` session that you closed by mistake. A closed tab's shell keeps running for 30 seconds by default (setting "Reopen window for closed terminals", 0 turns it off). Up to 10 closed tabs wait at a time. A reload or a plugin disable ends them.
+
 ### Fixed
+- Ctrl+V with a screenshot (no text) in the clipboard did nothing, because Scoria read only clipboard text and kept the key. Scoria now sends Ctrl+V to the program, so a terminal agent that reads clipboard images itself (for example Claude Code on macOS and Linux) can paste the screenshot.
 - A shell that stopped reading its input (for example a large paste into a busy program) froze every terminal tab, because the daemon waited on that one write. Each session now writes its input on its own thread, so the other tabs keep working.
 - Linux and macOS: if Obsidian closed while terminal output was still on its way, the daemon could stop and end every open shell. The daemon now treats a failed connection as a disconnect and keeps the shells for the next reconnect. On Windows, a failed connect or connection gets the same treatment.
 

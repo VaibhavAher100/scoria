@@ -621,6 +621,35 @@ export default class TerminalPlugin extends Plugin {
     }
   }
 
+  /**
+   * Give back the most recently closed terminal with its running shell and its
+   * screen (live undo close). The terminal waits in TerminalService for the
+   * reopen window; see `reopenClosedTerminalSeconds`.
+   */
+  async reopenClosedTerminal(): Promise<void> {
+    const terminal = this._terminalService?.takeClosedTerminal() ?? null;
+    if (!terminal) {
+      new Notice(t('notices.terminal.noClosedTerminal'));
+      return;
+    }
+
+    const leaf = this.getLeafForNewTerminal();
+    this.pendingRestoredTerminals.set(leaf, terminal);
+    await leaf.setViewState({ type: TERMINAL_VIEW_TYPE, active: true });
+    const view = await this.waitForTerminalViewInLeaf(leaf);
+    this.pendingRestoredTerminals.delete(leaf);
+    if (!view) {
+      errorLog('[TerminalPlugin] Reopen closed terminal: the view did not load');
+      await this._terminalService?.destroyTerminal(terminal.id);
+      return;
+    }
+    if (view.getTerminalInstance() !== terminal) {
+      view.adoptTerminalInstance(terminal);
+    }
+    this.app.workspace.setActiveLeaf(leaf, { focus: true });
+    terminal.focus();
+  }
+
   private lastTerminalLeaf: WorkspaceLeaf | null = null;
   private lastOtherLeaf: WorkspaceLeaf | null = null;
 
@@ -1097,6 +1126,21 @@ export default class TerminalPlugin extends Plugin {
         }
         if (!checking) {
           void this.toggleTerminal();
+        }
+        return true;
+      },
+    });
+
+    // Live undo close: the closed tab's shell is still running.
+    this.addCommand({
+      id: 'reopen-closed-terminal',
+      name: t('commands.reopenClosedTerminal'),
+      checkCallback: (checking: boolean) => {
+        if (!this.isFeatureVisible('showInCommandPalette')) {
+          return false;
+        }
+        if (!checking) {
+          void this.reopenClosedTerminal();
         }
         return true;
       },

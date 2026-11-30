@@ -324,10 +324,16 @@ export class TerminalView extends ItemView {
     this.dropHintEl = null;
 
     if (this.terminalInstance) {
-      try {
-        await this.terminalService?.destroyTerminal(this.terminalInstance.id);
-      } catch (error) {
-        errorLog('[TerminalView] Destroy failed:', error);
+      // A user close keeps the shell running for the reopen window, so
+      // "Reopen closed terminal" can give back the same session.
+      if (this.terminalService?.parkClosedTerminal(this.terminalInstance)) {
+        this.releaseTerminalInstance();
+      } else {
+        try {
+          await this.terminalService?.destroyTerminal(this.terminalInstance.id);
+        } catch (error) {
+          errorLog('[TerminalView] Destroy failed:', error);
+        }
       }
       this.terminalInstance = null;
     }

@@ -84,6 +84,7 @@ export interface TerminalSettings {
   minimumContrastRatio: number;  // xterm.js minimumContrastRatio, 1 = off
   copyOnSelect: boolean;       // Auto-copy selected text to the clipboard on selection
   closeTabOnExit: boolean;     // Close the tab when its shell exits with code 0
+  reopenClosedTerminalSeconds: number;  // Keep a closed tab's shell running this long, 0 = off
   startupCommand: string;      // Typed into each new tab's shell (not on reattach)
   wikilinkAutocomplete: boolean;  // Show a [[ note picker in the terminal (opt-in)
   wikilinkInsertMode: 'wikilink' | 'vault-path' | 'absolute-path';  // What [[ inserts
@@ -371,6 +372,7 @@ export const DEFAULT_TERMINAL_SETTINGS: TerminalSettings = {
   minimumContrastRatio: 1,
   copyOnSelect: true,
   closeTabOnExit: false,
+  reopenClosedTerminalSeconds: 30,
   startupCommand: '',
   wikilinkAutocomplete: false,
   wikilinkInsertMode: 'wikilink',

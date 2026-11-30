@@ -39,6 +39,9 @@ export type KeyboardDecision =
 
 export { WIN32_SHIFT_ENTER_SEQUENCE } from './win32InputModeEncoder.ts';
 
+/** The control byte a terminal sends for Ctrl+V. */
+const CTRL_V = '\x16';
+
 export interface EnhancedKeyboardProtocolHandlers {
   queueInput: (data: string) => void;
   flushPendingInput: () => void;
@@ -47,6 +50,8 @@ export interface EnhancedKeyboardProtocolHandlers {
   getSelection: () => string;
   clearSelection: () => void;
   readClipboardText: () => Promise<string>;
+  /** True when the clipboard holds an image (for example a screenshot). */
+  clipboardHasImage: () => Promise<boolean>;
   writeClipboardText: (text: string) => Promise<void>;
   insertText: (text: string) => void;
   pasteText: (text: string) => void;
@@ -241,10 +246,19 @@ export class EnhancedKeyboardProtocol {
 
   private pasteClipboard(): void {
     void this.handlers.readClipboardText()
-      .then((text) => {
+      .then(async (text) => {
         if (text) {
           this.handlers.flushPendingInput();
           this.handlers.pasteText(text);
+          return;
+        }
+        // An image and no text, for example a screenshot: give the program the
+        // Ctrl+V key, so a TUI such as Claude Code reads the image itself. An
+        // empty clipboard sends nothing (in bash, Ctrl+V starts quoted insert).
+        if (await this.handlers.clipboardHasImage()) {
+          this.handlers.flushPendingInput();
+          this.handlers.queueInput(CTRL_V);
+          this.handlers.flushPendingInput();
         }
       })
       .catch((error) => {
