@@ -32,6 +32,8 @@ macro_rules! log_error {
 }
 
 const READ_BUFFER_SIZE: usize = 8192;
+/// Pause after a failed connect so a persistent error cannot spin the loop.
+const CONNECT_RETRY_DELAY: std::time::Duration = std::time::Duration::from_millis(100);
 
 /// Generate an unguessable pipe name. The GUID is defense in depth: the DACL
 /// already restricts who may open the pipe, but a random name avoids any
@@ -111,11 +113,21 @@ pub async fn serve(pipe_name: &str) -> Result<(), Box<dyn std::error::Error + Se
                 log_info!("idle signal but sessions remain; continuing to serve");
                 continue;
             }
-            res = server.connect() => res?,
+            res = server.connect() => {
+                // A failed connect (for example ERROR_NO_DATA from a client that
+                // closed at once) must not end the daemon and its live sessions.
+                if let Err(e) = res {
+                    log_error!("connect failed: {}", e);
+                    tokio::time::sleep(CONNECT_RETRY_DELAY).await;
+                    continue;
+                }
+            }
         }
         log_info!("client connected");
 
-        serve_connection(server, &router).await?;
+        if let Err(e) = serve_connection(server, &router).await {
+            log_error!("connection error, treating as disconnect: {}", e);
+        }
 
         // The client is gone. Detach (clear the sender) but keep the sessions
         // alive for reconnect; loop to accept the next client on the same name.

@@ -15,7 +15,7 @@ use crate::pty::replay::ReplayBuffer;
 use crate::transport::{OutMessage, Sender};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{mpsc, Arc, Mutex};
 use tokio::sync::{Mutex as TokioMutex, Notify};
 use tokio::time::{self, Duration, Instant};
 use uuid::Uuid;
@@ -97,8 +97,8 @@ fn frame_pty_output(session_id: &str, data: &[u8]) -> Vec<u8> {
 struct PtySessionContext {
     /// PTY session
     session: Arc<TokioMutex<PtySession>>,
-    /// PTY writer
-    writer: Arc<Mutex<PtyWriter>>,
+    /// Queue to this session's input writer thread (see `spawn_input_writer`).
+    input: mpsc::Sender<Vec<u8>>,
     /// Read task handle
     read_task: Option<tokio::task::JoinHandle<()>>,
     /// Bounded buffer of output produced while no client is attached. The read
@@ -122,11 +122,11 @@ impl PtySessionContext {
     /// Create a new session context
     fn new(
         session: Arc<TokioMutex<PtySession>>,
-        writer: Arc<Mutex<PtyWriter>>,
+        input: mpsc::Sender<Vec<u8>>,
     ) -> Self {
         Self {
             session,
-            writer,
+            input,
             read_task: None,
             replay: Arc::new(TokioMutex::new(ReplayBuffer::new(REPLAY_CAP))),
             reattach: Arc::new(Notify::new()),
@@ -305,12 +305,9 @@ impl PtyHandler {
         let child = pty_session.child();
         let pty_session = Arc::new(TokioMutex::new(pty_session));
         let pty_reader = Arc::new(Mutex::new(pty_reader));
-        let pty_writer = Arc::new(Mutex::new(pty_writer));
+        let input = spawn_input_writer(session_id.clone(), pty_writer)?;
 
-        let mut context = PtySessionContext::new(
-            Arc::clone(&pty_session),
-            Arc::clone(&pty_writer),
-        );
+        let mut context = PtySessionContext::new(Arc::clone(&pty_session), input);
 
         // Start the PTY output reader task. It shares this session's replay
         // buffer (output retained while detached) and reattach signal (wakes it
@@ -319,7 +316,7 @@ impl PtyHandler {
         let reattach = Arc::clone(&context.reattach);
         let exited = Arc::clone(&context.exited);
         let read_task = self
-            .start_read_task(session_id.clone(), pty_reader, pty_writer, child, shell_type, replay, reattach, exited)
+            .start_read_task(session_id.clone(), pty_reader, child, shell_type, replay, reattach, exited)
             .await?;
         context.read_task = Some(read_task);
         
@@ -352,7 +349,6 @@ impl PtyHandler {
         &self,
         session_id: String,
         reader: Arc<Mutex<PtyReader>>,
-        _writer: Arc<Mutex<PtyWriter>>,
         child: Arc<Mutex<Box<dyn portable_pty::Child + Send + Sync>>>,
         _shell_type: Option<String>,
         replay: Arc<TokioMutex<ReplayBuffer>>,
@@ -726,11 +722,12 @@ impl PtyHandler {
         let context = sessions.get(session_id)
             .ok_or_else(|| RouterError::ModuleError(format!("SESSION_NOT_FOUND: {}", session_id)))?;
         
-        let mut w = context.writer.lock().unwrap();
-        w.write(data)
-            .map_err(|e| RouterError::ModuleError(format!("写入 PTY 失败: {}", e)))?;
-        
-        Ok(())
+        // Queue only: the blocking PTY write runs on the session's own thread,
+        // so a shell that stops reading input cannot stall the daemon runtime.
+        context
+            .input
+            .send(data.to_vec())
+            .map_err(|_| RouterError::ModuleError(format!("PTY input closed: {}", session_id)))
     }
     
     /// Destroy the specified session
@@ -842,6 +839,96 @@ impl ModuleHandler for PtyHandler {
                 Err(RouterError::ModuleError(format!("未知的 PTY 消息类型: {}", msg.msg_type)))
             }
         }
+    }
+}
+
+/// Start the thread that owns a session's PTY writer and performs its blocking
+/// writes in order. The thread ends when the session context (and with it the
+/// sender) is dropped. A write error drops only that chunk, as the old inline
+/// write did, so a transient error does not end the session's input.
+// shortcut: the queue is unbounded; input comes from one user, so its size
+// stays small. Add a byte cap if a client can ever send input on its own.
+fn spawn_input_writer(
+    session_id: String,
+    mut writer: PtyWriter,
+) -> Result<mpsc::Sender<Vec<u8>>, RouterError> {
+    let (tx, rx) = mpsc::channel::<Vec<u8>>();
+    std::thread::Builder::new()
+        .name(format!("pty-input-{}", session_id))
+        .spawn(move || {
+            for data in rx {
+                if let Err(e) = writer.write(&data) {
+                    log_error!("写入 PTY 失败: session_id={}, {}", session_id, e);
+                }
+            }
+        })
+        .map_err(|e| RouterError::ModuleError(format!("PTY input thread: {}", e)))?;
+    Ok(tx)
+}
+
+#[cfg(test)]
+mod input_writer_tests {
+    use super::*;
+    use std::io::Write;
+    use std::time::{Duration as StdDuration, Instant as StdInstant};
+
+    /// A writer that blocks every write until the test opens the gate, the way
+    /// a PTY blocks when the shell stops reading its input.
+    struct GatedWriter {
+        gate: Arc<(Mutex<bool>, std::sync::Condvar)>,
+        out: Arc<Mutex<Vec<u8>>>,
+    }
+
+    impl Write for GatedWriter {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            let (open, cvar) = &*self.gate;
+            let mut open = open.lock().unwrap();
+            while !*open {
+                open = cvar.wait(open).unwrap();
+            }
+            self.out.lock().unwrap().extend_from_slice(buf);
+            Ok(buf.len())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn blocked_writer_does_not_block_sender_and_keeps_order() {
+        let gate = Arc::new((Mutex::new(false), std::sync::Condvar::new()));
+        let out = Arc::new(Mutex::new(Vec::new()));
+        let writer = PtyWriter::from_writer(Box::new(GatedWriter {
+            gate: Arc::clone(&gate),
+            out: Arc::clone(&out),
+        }));
+        let tx = spawn_input_writer("test".to_string(), writer).unwrap();
+
+        // The writer is blocked, yet each send returns at once.
+        let start = StdInstant::now();
+        for chunk in [b"one ".as_slice(), b"two ", b"three"] {
+            tx.send(chunk.to_vec()).unwrap();
+        }
+        assert!(
+            start.elapsed() < StdDuration::from_millis(500),
+            "send blocked on the PTY write"
+        );
+        assert!(out.lock().unwrap().is_empty());
+
+        let (open, cvar) = &*gate;
+        *open.lock().unwrap() = true;
+        cvar.notify_all();
+
+        let deadline = StdInstant::now() + StdDuration::from_secs(5);
+        while out.lock().unwrap().len() < b"one two three".len() {
+            assert!(
+                StdInstant::now() < deadline,
+                "writer thread did not drain the queue"
+            );
+            std::thread::sleep(StdDuration::from_millis(10));
+        }
+        assert_eq!(&*out.lock().unwrap(), b"one two three");
     }
 }
 

@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- A shell that stopped reading its input (for example a large paste into a busy program) froze every terminal tab, because the daemon waited on that one write. Each session now writes its input on its own thread, so the other tabs keep working.
+- Linux and macOS: if Obsidian closed while terminal output was still on its way, the daemon could stop and end every open shell. The daemon now treats a failed connection as a disconnect and keeps the shells for the next reconnect. On Windows, a failed connect or connection gets the same treatment.
+
 ## [0.1.1] - 2026-11-27
 
 ### Added

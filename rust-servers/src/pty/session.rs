@@ -152,6 +152,12 @@ impl PtyReader {
 }
 
 impl PtyWriter {
+    /// Wrap any writer, so tests can stand in for a real PTY.
+    #[cfg(test)]
+    pub fn from_writer(writer: Box<dyn Write + Send>) -> Self {
+        Self { writer }
+    }
+
     /// Write data to the PTY
     pub fn write(&mut self, data: &[u8]) -> Result<(), Box<dyn std::error::Error>> {
         self.writer.write_all(data)?;
