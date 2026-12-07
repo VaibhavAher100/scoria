@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.2] - 2026-12-07
+
 ### Added
 - "Reopen closed terminal" command: it gives back the last closed tab with its running shell and its screen, for example a `claude` session that you closed by mistake. A closed tab's shell keeps running for 30 seconds by default (setting "Reopen window for closed terminals", 0 turns it off). Up to 10 closed tabs wait at a time. A reload or a plugin disable ends them.
 
