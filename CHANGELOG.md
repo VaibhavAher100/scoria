@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-07
+
 ### Added
 - "Send selection to note": the terminal context menu and the command "Terminal: send selection to note" put the selected terminal text into the last active note, at the cursor, as a fenced `text` block. Color codes and control characters are removed, and the fence cannot be closed by backticks in the output.
 - "Send command output to note": right-click a command (or use "Terminal: send last command output to note") to put `$ <command>`, its output, and its exit code and duration into the last active note. This needs shell integration marks.
