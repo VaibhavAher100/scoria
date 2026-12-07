@@ -28,6 +28,10 @@ import {
 } from './claudeCodeTuiSupport';
 import { ClaudeCodeSessionState } from './claudeCodeSessionState';
 import { TerminalTitleState } from './terminalTitleState';
+import { CommandTracker, joinBufferLines, joinCommandLines, parseShellMark } from './commandTracker';
+import { describeCommandResult } from './terminalCapture';
+import type { CommandCapture } from './terminalCapture';
+import type { BufferLineLike, CommandRecord } from './commandTracker';
 import { resolveTerminalContextMenuAction } from './terminalContextMenuRouter';
 import {
   extractCmdCwd,
@@ -48,7 +52,6 @@ type FitAddon = import('@xterm/addon-fit').FitAddon;
 type SearchAddon = import('@xterm/addon-search').SearchAddon;
 type CanvasAddon = import('@xterm/addon-canvas').CanvasAddon;
 type WebglAddon = import('@xterm/addon-webgl').WebglAddon;
-type IMarker = import('@xterm/xterm').IMarker;
 type IDisposable = import('@xterm/xterm').IDisposable;
 
 const XTERM_BACKGROUND_LAYER_SELECTOR = [
@@ -159,11 +162,6 @@ export type FontSizeChangeCallback = (fontSize: number) => void;
 /** Renderer change callback */
 export type RendererChangeCallback = (renderer: 'canvas' | 'webgl') => void;
 
-interface TerminalCommandMarker {
-  marker: IMarker;
-  exitCode: number | null;
-}
-
 export class TerminalInstance {
   readonly id: string;
   readonly shellType: string;
@@ -222,6 +220,8 @@ export class TerminalInstance {
     onSplitTerminal?: (direction: 'horizontal' | 'vertical') => void;
     onToggleAlwaysOnTop?: () => void;
     getAlwaysOnTopLabel?: () => string;
+    onSendToNote?: (text: string) => boolean;
+    onSendCommandToNote?: (capture: CommandCapture) => boolean;
     getDefaultShellOptions?: () => DefaultShellOption[];
     onDefaultShellChange?: (shellType: DefaultShellOption['shellType']) => void;
   } = {};
@@ -239,8 +239,13 @@ export class TerminalInstance {
     source: ShellEventSource;
   }> = [];
   private activeCommandStart: number | null = null;
-  private promptMarkers: IMarker[] = [];
-  private commandMarkers: TerminalCommandMarker[] = [];
+  // Command model from OSC 133/633 marks, fed by xterm's parser at the exact buffer position.
+  private readonly commandTracker = new CommandTracker({
+    createMarker: () => this.xterm.registerMarker(0),
+    cursorCol: () => this.xterm.buffer.active.cursorX,
+    readCommandLine: (start) => this.readCommandLineFromBuffer(start),
+    onCommandFinished: (record) => this.decorateCommand(record),
+  });
   private win32InputModeEnabled = false;
   private claudeCodeSessionState = new ClaudeCodeSessionState();
   private webSocketDisconnected = false;
@@ -693,7 +698,23 @@ export class TerminalInstance {
     this.sessionId = sessionId;
     this.setupPtyClientHandlers();
 
-    await ptyClient.reattach(sessionId);
+    // Durations of replayed commands are not real; the flag clears after xterm parsed the replay.
+    this.commandTracker.replaying = true;
+    try {
+      await ptyClient.reattach(sessionId);
+    } finally {
+      if (this.isDestroyed) {
+        this.commandTracker.replaying = false;
+      } else {
+        // shortcut: the daemon can flush the replay just after reattach_complete, so wait 500 ms more; a replay-done message would be exact.
+        window.setTimeout(() => {
+          if (this.isDestroyed) return;
+          this.xterm.write('', () => {
+            this.commandTracker.replaying = false;
+          });
+        }, 500);
+      }
+    }
     if (this.isDestroyed) return;
 
     // The shell may have been resized while detached; re-assert current dims.
@@ -823,6 +844,9 @@ export class TerminalInstance {
       this.xterm.parser.registerOscHandler(52, (data) => {
         return this.handleOsc52ClipboardData(data, 'OSC 52');
       }),
+      // Not consumed (return false): the marks only feed the command model.
+      this.xterm.parser.registerOscHandler(133, (data) => this.handleShellMark(133, data)),
+      this.xterm.parser.registerOscHandler(633, (data) => this.handleShellMark(633, data)),
       this.xterm.parser.registerCsiHandler({ prefix: '>', final: 'm' }, (params) => {
         if (params[0] !== 4) {
           return false;
@@ -1071,8 +1095,7 @@ export class TerminalInstance {
     this.isDestroyed = true;
 
     this.clearPendingInput();
-    this.promptMarkers = [];
-    this.commandMarkers = [];
+    this.commandTracker.dispose();
 
     // Unsubscribe from events
     this.disposePtyClientHandlers();
@@ -1331,6 +1354,40 @@ export class TerminalInstance {
         });
       }
     ));
+
+    // Send the selection to the last active note as a fenced block
+    if (this.contextMenuCallbacks.onSendToNote) {
+      const onSendToNote = this.contextMenuCallbacks.onSendToNote;
+      menu.appendChild(this.createMenuItem(
+        menuDocument,
+        t('terminal.contextMenu.sendToNote'),
+        'file-input',
+        hasSelection,
+        () => {
+          if (selectedText && onSendToNote(selectedText)) {
+            this.xterm.clearSelection();
+          }
+        }
+      ));
+    }
+
+    // Send the command under the pointer (else the newest finished command) with its output
+    if (this.contextMenuCallbacks.onSendCommandToNote) {
+      const onSendCommandToNote = this.contextMenuCallbacks.onSendCommandToNote;
+      // A click on a line that is not part of a command disables the item (no silent fallback).
+      const clickedLine = this.bufferLineAtClientY(y) ?? undefined;
+      menu.appendChild(this.createMenuItem(
+        menuDocument,
+        t('terminal.contextMenu.sendCommandToNote'),
+        'square-terminal',
+        this.hasCommandCapture(clickedLine),
+        () => {
+          // Read the output only on click, not each time the menu opens.
+          const capture = this.getCommandCapture(clickedLine);
+          if (capture) onSendCommandToNote(capture);
+        }
+      ));
+    }
 
     // Paste
     menu.appendChild(this.createMenuItem(
@@ -1834,7 +1891,6 @@ export class TerminalInstance {
   private handleShellEvent(event: ShellEvent): void {
     if (event.type === 'prompt_start') {
       this.observeShellPrompt();
-      this.promptMarkers.push(this.xterm.registerMarker(0));
     }
 
     if (event.type === 'command_start') {
@@ -1852,14 +1908,111 @@ export class TerminalInstance {
         exitCode: event.exitCode,
         source: event.source,
       });
-      this.commandMarkers.push({
-        marker: this.xterm.registerMarker(0),
-        exitCode: event.exitCode,
-      });
       this.activeCommandStart = null;
     }
 
     this.shellEventCallback?.(event);
+  }
+
+  private handleShellMark(ident: number, data: string): boolean {
+    const mark = parseShellMark(ident, data);
+    // Marks from a full-screen program (alternate screen) would put markers in the wrong buffer.
+    if (mark && this.xterm.buffer.active.type === 'normal') {
+      this.commandTracker.handle(mark);
+    }
+    return false;
+  }
+
+  /** Reads the typed command from the OSC B position to the cursor (the OSC C position). */
+  private readCommandLineFromBuffer(start: { line: number; col: number }): string | null {
+    const buffer = this.xterm.buffer.active;
+    const cursorLine = buffer.baseY + buffer.cursorY;
+    const lastLine = buffer.cursorX === 0 ? cursorLine - 1 : cursorLine;
+    // shortcut: a command longer than 50 buffer lines is not read; use OSC 633 E for those.
+    if (lastLine < start.line || lastLine - start.line > 50) {
+      return null;
+    }
+    const lines: BufferLineLike[] = [];
+    for (let y = start.line; y <= lastLine; y += 1) {
+      const line = buffer.getLine(y);
+      if (!line) {
+        return null;
+      }
+      const nextIsWrapped = buffer.getLine(y + 1)?.isWrapped ?? false;
+      // Cut by cell columns, not string indexes: wide glyphs take 2 cells.
+      const startColumn = y === start.line ? start.col : 0;
+      const endColumn = y === cursorLine ? buffer.cursorX : undefined;
+      const text = line.translateToString(!nextIsWrapped, startColumn, endColumn);
+      lines.push({ text, isWrapped: line.isWrapped });
+    }
+    return joinCommandLines(lines) || null;
+  }
+
+  /** A bar on the left edge of the command's first line: green for exit code 0, red otherwise. */
+  private decorateCommand(record: CommandRecord): void {
+    const marker = [record.prompt, record.commandStart, record.output]
+      .find((candidate) => candidate && !candidate.isDisposed && candidate.line >= 0);
+    if (!marker) return;
+    // Markers come from xterm.registerMarker, so the cast only restores their real type.
+    const decoration = this.xterm.registerDecoration({ marker: marker as import('@xterm/xterm').IMarker, x: 0, width: 1, layer: 'top' });
+    if (!decoration) return;
+    const state = record.exitCode === null ? 'is-unknown' : record.exitCode === 0 ? 'is-success' : 'is-error';
+    const label = describeCommandResult(record.exitCode, record.durationMs) ?? '';
+    decoration.onRender((element) => {
+      element.addClass('scoria-command-mark', state);
+      if (label) element.setAttribute('aria-label', label);
+    });
+  }
+
+  /** Reads a finished command's output, from the OSC C position to the OSC D position. */
+  private readCommandOutput(record: CommandRecord): string {
+    if (!record.output || !record.end || record.output.line < 0 || record.end.line < 0) return '';
+    // Markers live in the normal buffer, also while a full-screen program shows the alternate one.
+    const buffer = this.xterm.buffer.normal;
+    const lastLine = record.endCol === 0 ? record.end.line - 1 : record.end.line;
+    const lines: BufferLineLike[] = [];
+    for (let y = record.output.line; y <= lastLine; y += 1) {
+      const line = buffer.getLine(y);
+      if (!line) break;
+      const nextIsWrapped = buffer.getLine(y + 1)?.isWrapped ?? false;
+      const startColumn = y === record.output.line ? record.outputCol : 0;
+      const endColumn = y === record.end.line ? record.endCol : undefined;
+      lines.push({ text: line.translateToString(!nextIsWrapped, startColumn, endColumn), isWrapped: line.isWrapped });
+    }
+    return joinBufferLines(lines);
+  }
+
+  /**
+   * The command at a buffer line (or the newest finished command when `line`
+   * is not given), ready for note capture. `null` without shell integration marks.
+   */
+  hasCommandCapture(line?: number): boolean {
+    return this.findCapturedRecord(line) !== null;
+  }
+
+  private findCapturedRecord(line?: number): CommandRecord | null {
+    return line === undefined ? this.commandTracker.lastFinished() : this.commandTracker.finishedAt(line);
+  }
+
+  getCommandCapture(line?: number): CommandCapture | null {
+    const record = this.findCapturedRecord(line);
+    if (!record) return null;
+    return {
+      commandLine: record.commandLine,
+      output: this.readCommandOutput(record),
+      exitCode: record.exitCode,
+      durationMs: record.durationMs,
+    };
+  }
+
+  /** Command records from shell integration, oldest first. */
+  getCommandRecords(): readonly CommandRecord[] {
+    return this.commandTracker.records;
+  }
+
+  /** The newest command that ran and ended, or `null`. */
+  getLastFinishedCommand(): CommandRecord | null {
+    return this.commandTracker.lastFinished();
   }
 
   /**
@@ -1953,6 +2106,24 @@ export class TerminalInstance {
    */
   setOnSplitTerminal(callback: (direction: 'horizontal' | 'vertical') => void): void {
     this.contextMenuCallbacks.onSplitTerminal = callback;
+  }
+
+  setOnSendToNote(callback: (text: string) => boolean): void {
+    this.contextMenuCallbacks.onSendToNote = callback;
+  }
+
+  setOnSendCommandToNote(callback: (capture: CommandCapture) => boolean): void {
+    this.contextMenuCallbacks.onSendCommandToNote = callback;
+  }
+
+  /** The buffer line under a client Y position, from the rendered cell height. */
+  private bufferLineAtClientY(clientY: number): number | null {
+    const screen = this.xterm.element?.querySelector('.xterm-screen');
+    if (!screen || this.xterm.rows === 0) return null;
+    const rect = screen.getBoundingClientRect();
+    const row = Math.floor((clientY - rect.top) / (rect.height / this.xterm.rows));
+    if (row < 0 || row >= this.xterm.rows) return null;
+    return this.xterm.buffer.active.viewportY + row;
   }
 
   setOnToggleAlwaysOnTop(callback: () => void, getLabel: () => string): void {
@@ -2179,25 +2350,21 @@ export class TerminalInstance {
   }
 
   navigateToLastFailedCommand(): boolean {
-    const marker = [...this.commandMarkers]
-      .reverse()
-      .find((entry) => !entry.marker.isDisposed && entry.marker.line >= 0 && (entry.exitCode ?? 0) !== 0);
-
+    const failed = this.commandTracker.lastFailed();
+    const marker = [failed?.prompt, failed?.commandStart, failed?.output, failed?.end]
+      .find((candidate) => candidate && !candidate.isDisposed && candidate.line >= 0);
     if (!marker) {
       return false;
     }
 
-    this.xterm.scrollToLine(marker.marker.line);
+    this.xterm.scrollToLine(marker.line);
     this.focus();
     return true;
   }
 
   private findPromptLine(direction: 'previous' | 'next'): number | null {
     const currentViewportLine = this.xterm.buffer.active.viewportY;
-    const validPromptLines = this.promptMarkers
-      .filter((marker) => !marker.isDisposed && marker.line >= 0)
-      .map((marker) => marker.line)
-      .sort((left, right) => left - right);
+    const validPromptLines = this.commandTracker.promptLines();
 
     if (direction === 'previous') {
       for (let index = validPromptLines.length - 1; index >= 0; index -= 1) {

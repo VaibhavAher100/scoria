@@ -27,6 +27,8 @@ import { getSelectableShellTypes } from './shellProfiles';
 import { quoteShellArgument, shellQuoteStyleFor, stripShellControlChars } from './terminalPathUtils';
 import { decideTerminalClose } from './unloadPolicy';
 import { ClosedTerminalStack } from './closedTerminals';
+import { buildShellIntegrationLaunch, writeIntegrationFiles } from './shellIntegration';
+import type { ShellIntegrationLaunch } from './shellIntegration';
 
 /** How many closed terminals "Reopen closed terminal" can give back. */
 const MAX_CLOSED_TERMINALS = 10;
@@ -258,8 +260,13 @@ export class TerminalService {
       }
       
       // Get shell startup arguments
-      const shellArgs = this.settings.shellArgs.length > 0 ? this.settings.shellArgs : undefined;
-      const terminalEnv = this.getTerminalEnvironment();
+      let shellArgs = this.settings.shellArgs.length > 0 ? this.settings.shellArgs : undefined;
+      let terminalEnv = this.getTerminalEnvironment();
+      const integration = this.prepareShellIntegration(currentShell);
+      if (integration) {
+        shellArgs = integration.args ?? shellArgs;
+        terminalEnv = { ...terminalEnv, ...integration.env };
+      }
       
       // Create the terminal instance with the current settings
       const terminal = new TerminalInstance({
@@ -309,6 +316,34 @@ export class TerminalService {
       throw error;
     } finally {
       this.pendingCreates -= 1;
+    }
+  }
+
+  /**
+   * The shell launch change for OSC 133 shell integration, with its script
+   * files written. Returns `null` (shell starts as before) when off, not
+   * supported for this shell, or when a file cannot be written.
+   */
+  private prepareShellIntegration(shellType: string): ShellIntegrationLaunch | null {
+    const path = window.require('path') as typeof import('path');
+    const folder = path.join(this.serverManager.getPluginDir(), 'shell-integration');
+    const launch = buildShellIntegrationLaunch({
+      enabled: this.settings.shellIntegration,
+      shellType,
+      platform: process.platform,
+      userArgs: this.settings.shellArgs,
+      folder,
+      userZdotdir: process.env.ZDOTDIR,
+    });
+    if (!launch?.files) {
+      return launch;
+    }
+    try {
+      writeIntegrationFiles(window.require('fs') as typeof import('fs'), path, folder, launch.files);
+      return launch;
+    } catch (error) {
+      errorLog('[TerminalService] Shell integration files could not be written; starting the shell without it:', error);
+      return null;
     }
   }
 

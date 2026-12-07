@@ -558,6 +558,11 @@ export class ServerManager {
     }
   }
 
+  /** The plugin folder (absolute path). */
+  getPluginDir(): string {
+    return this.pluginDir;
+  }
+
   /**
    * Get the binary path
    */

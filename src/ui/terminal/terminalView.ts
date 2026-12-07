@@ -16,6 +16,7 @@ type PathModule = typeof import('path');
 
 import type { TerminalService } from '../../services/terminal/terminalService';
 import type { TerminalInstance } from '../../services/terminal/terminalInstance';
+import type { CommandCapture } from '../../services/terminal/terminalCapture';
 import {
   collectFallbackDroppedTextPayload,
   collectPreferredDroppedTextPayload,
@@ -471,6 +472,9 @@ export class TerminalView extends ItemView {
     terminal.setOnSplitTerminal((direction) => {
       void this.splitTerminal(direction);
     });
+
+    terminal.setOnSendToNote((text) => this.getTerminalPlugin()?.sendTerminalTextToNote(text) ?? false);
+    terminal.setOnSendCommandToNote((capture) => this.getTerminalPlugin()?.sendCommandToNote(capture) ?? false);
 
     terminal.setOnToggleAlwaysOnTop(
       () => {
@@ -1433,6 +1437,8 @@ export class TerminalView extends ItemView {
     getAlwaysOnTopTerminalLabel: (terminalView: TerminalView) => string;
     isAlwaysOnTopTerminal: (terminalView: TerminalView) => boolean;
     handleTerminalViewClosed: (terminalView: TerminalView) => void;
+    sendTerminalTextToNote: (text: string) => boolean;
+    sendCommandToNote: (capture: CommandCapture) => boolean;
   } | null {
     const appWithPlugins = this.app as typeof this.app & {
       plugins?: { getPlugin?: (id: string) => unknown };
@@ -1449,6 +1455,8 @@ export class TerminalView extends ItemView {
     getAlwaysOnTopTerminalLabel: (terminalView: TerminalView) => string;
     isAlwaysOnTopTerminal: (terminalView: TerminalView) => boolean;
     handleTerminalViewClosed: (terminalView: TerminalView) => void;
+    sendTerminalTextToNote: (text: string) => boolean;
+    sendCommandToNote: (capture: CommandCapture) => boolean;
   } {
     if (!value || typeof value !== 'object') return false;
     const candidate = value as {
@@ -1458,12 +1466,16 @@ export class TerminalView extends ItemView {
       getAlwaysOnTopTerminalLabel?: unknown;
       isAlwaysOnTopTerminal?: unknown;
       handleTerminalViewClosed?: unknown;
+      sendTerminalTextToNote?: unknown;
+      sendCommandToNote?: unknown;
     };
     return typeof candidate.activateTerminalView === 'function'
       && typeof candidate.toggleAlwaysOnTopTerminal === 'function'
       && typeof candidate.getAlwaysOnTopTerminalLabel === 'function'
       && typeof candidate.isAlwaysOnTopTerminal === 'function'
       && typeof candidate.handleTerminalViewClosed === 'function'
+      && typeof candidate.sendTerminalTextToNote === 'function'
+      && typeof candidate.sendCommandToNote === 'function'
       && typeof candidate.settings === 'object';
   }
 }

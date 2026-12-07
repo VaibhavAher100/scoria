@@ -9,6 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- "Send selection to note": the terminal context menu and the command "Terminal: send selection to note" put the selected terminal text into the last active note, at the cursor, as a fenced `text` block. Color codes and control characters are removed, and the fence cannot be closed by backticks in the output.
+- "Send command output to note": right-click a command (or use "Terminal: send last command output to note") to put `$ <command>`, its output, and its exit code and duration into the last active note. This needs shell integration marks.
+- A bar on the left edge of each finished command's first line: green for exit code 0, red for other exit codes.
+- Shell integration (setting "Shell integration", on by default): new PowerShell (5.1 and 7) tabs on all platforms, and new bash and zsh tabs on Linux and macOS, mark each prompt and command (OSC 133). Your own profile or rc files still load first. Scoria leaves the shell launch unchanged when you set your own shell arguments, and for cmd, Git Bash, WSL, tmux and custom shells.
+
+### Changed
+- Shell integration marks (OSC 133 and OSC 633) are now read by the terminal renderer at the exact line where the shell writes them. "Previous prompt", "Next prompt" and "Go to last failed command" use these marks. Scoria now also records the command text, the exit code and the duration of each command.
+
 ## [0.1.2] - 2026-12-07
 
 ### Added

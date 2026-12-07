@@ -55,6 +55,8 @@ export interface TranslationKeys {
     contextMenu: {
       copy: string;
       copyAsPlainText: string;
+    sendToNote: string;
+    sendCommandToNote: string;
       paste: string;
       selectAll: string;
       selectLine: string;
@@ -90,6 +92,8 @@ export interface TranslationKeys {
     terminalSearch: string;
     terminalClear: string;
     terminalCopy: string;
+    terminalSendSelectionToNote: string;
+    terminalSendLastCommandToNote: string;
     terminalPaste: string;
     terminalFontIncrease: string;
     terminalFontDecrease: string;
@@ -146,6 +150,9 @@ export interface TranslationKeys {
       sessionClosed: string;
       reconnecting: string;
       selectionRequired: string;
+      noteTargetRequired: string;
+      sentToNote: string;
+      noFinishedCommand: string;
       noteRequired: string;
       filePathRequired: string;
       promptNavigationUnavailable: string;
@@ -285,6 +292,8 @@ export interface TranslationKeys {
       minimumContrastRatioDesc: string;
       startupCommand: string;
       startupCommandDesc: string;
+      shellIntegration: string;
+      shellIntegrationDesc: string;
       wikilinkAutocomplete: string;
       wikilinkAutocompleteDesc: string;
       wikilinkInsertMode: string;

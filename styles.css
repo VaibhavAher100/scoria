@@ -2309,3 +2309,22 @@
   color: var(--text-faint);
   font-size: var(--font-ui-smaller);
 }
+
+/* Shell integration: a bar on the left edge of each finished command's first line */
+.scoria-command-mark {
+  /* styles.css does not hold xterm.css's decoration rules, so position the mark here */
+  position: absolute;
+  z-index: 7;
+  pointer-events: none;
+  box-sizing: border-box;
+  border-left: 3px solid var(--text-faint);
+  background: transparent !important;
+}
+
+.scoria-command-mark.is-success {
+  border-left-color: var(--color-green);
+}
+
+.scoria-command-mark.is-error {
+  border-left-color: var(--color-red);
+}
