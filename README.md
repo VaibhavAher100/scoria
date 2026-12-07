@@ -69,6 +69,45 @@ On first launch Scoria downloads the PTY backend for your platform from this rep
 
 The `.obsidian` folder is hidden on macOS and Linux. On macOS, press `Cmd+Shift+.` in Finder to show it.
 
+### With an AI agent
+
+An AI coding agent with shell access (for example Claude Code or Codex) can do the manual install for you. Give it this prompt:
+
+```text
+Install the Obsidian plugin Scoria from https://github.com/VaibhavAher100/scoria
+into my vault at <vault path>. Follow the "With an AI agent" steps in its README.
+Do not change other plugins or other vault files.
+```
+
+The agent runs the commands for your OS. Set the vault path on the first line.
+
+Windows (PowerShell):
+
+```powershell
+$vault = "C:\path\to\vault"
+$tag = (Invoke-RestMethod https://api.github.com/repos/VaibhavAher100/scoria/releases/latest).tag_name
+$zip = "$env:TEMP\scoria-$tag.zip"
+Invoke-WebRequest "https://github.com/VaibhavAher100/scoria/releases/download/$tag/scoria-$tag.zip" -OutFile $zip -UseBasicParsing
+Expand-Archive $zip "$vault\.obsidian\plugins" -Force
+```
+
+macOS and Linux:
+
+```bash
+vault="$HOME/path/to/vault"
+tag=$(curl -fsSL https://api.github.com/repos/VaibhavAher100/scoria/releases/latest | sed -n 's/.*"tag_name": *"\([^"]*\)".*/\1/p')
+curl -fsSL -o /tmp/scoria.zip "https://github.com/VaibhavAher100/scoria/releases/download/$tag/scoria-$tag.zip"
+unzip -oq /tmp/scoria.zip -d "$vault/.obsidian/plugins"
+```
+
+After this, `<vault>/.obsidian/plugins/scoria/manifest.json` shows the new version. Then do these steps yourself in Obsidian:
+
+1. Restart Obsidian.
+2. If community plugins are off, open **Settings → Community plugins** and select **Turn on community plugins**.
+3. Enable **Scoria**.
+
+To update, run the same commands again and restart Obsidian. On macOS, use these commands and not a browser download. macOS can block an unsigned backend that comes from a browser download.
+
 ### Requirements
 
 - Obsidian Desktop 1.8.7 or later.
