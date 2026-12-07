@@ -1,5 +1,5 @@
 import type { Menu, TAbstractFile, View, WorkspaceLeaf } from 'obsidian';
-import { FileSystemAdapter, Modal, Notice, Plugin, TFolder, normalizePath, setIcon, setTooltip } from 'obsidian';
+import { FileSystemAdapter, MarkdownView, Modal, Notice, Plugin, TFolder, normalizePath, setIcon, setTooltip } from 'obsidian';
 import {
   DEFAULT_PRESET_SCRIPTS,
   DEFAULT_TERMINAL_SETTINGS,
@@ -44,6 +44,8 @@ import {
 import { clearCommandVersionCache, probeCommandVersion } from './services/terminal/commandVersionProbe';
 import { clearLatestVersionCache, fetchLatestVersion } from './services/terminal/latestVersionRegistry';
 import { shouldKeepSessionsOnUnload } from './services/terminal/unloadPolicy';
+import { buildCommandCaptureBlock, buildTerminalCaptureBlock } from './services/terminal/terminalCapture';
+import type { CommandCapture } from './services/terminal/terminalCapture';
 import {
   buildAiLauncherStatusSnapshot,
   readinessToBadge,
@@ -652,6 +654,7 @@ export default class TerminalPlugin extends Plugin {
 
   private lastTerminalLeaf: WorkspaceLeaf | null = null;
   private lastOtherLeaf: WorkspaceLeaf | null = null;
+  private lastMarkdownLeaf: WorkspaceLeaf | null = null;
 
   private isLeafOpen(leaf: WorkspaceLeaf | null): leaf is WorkspaceLeaf {
     let open = false;
@@ -1153,6 +1156,9 @@ export default class TerminalPlugin extends Plugin {
           this.lastTerminalLeaf = leaf;
         } else {
           this.lastOtherLeaf = leaf;
+          if (leaf.view instanceof MarkdownView) {
+            this.lastMarkdownLeaf = leaf;
+          }
         }
       })
     );
@@ -1260,6 +1266,49 @@ export default class TerminalPlugin extends Plugin {
           return true;
         }
         return false;
+      }
+    });
+
+    // Send the terminal selection to the last active note
+    this.addCommand({
+      id: 'terminal-send-selection-to-note',
+      name: t('commands.terminalSendSelectionToNote'),
+      checkCallback: (checking: boolean) => {
+        if (!this.isFeatureVisible('showInCommandPalette')) {
+          return false;
+        }
+        const terminal = this.getActiveTerminalInstance();
+        if (terminal && terminal.getXterm().hasSelection()) {
+          if (!checking) {
+            this.sendTerminalTextToNote(terminal.getXterm().getSelection());
+          }
+          return true;
+        }
+        return false;
+      }
+    });
+
+    // Send the newest finished command and its output to the last active note
+    this.addCommand({
+      id: 'terminal-send-last-output-to-note',
+      name: t('commands.terminalSendLastCommandToNote'),
+      checkCallback: (checking: boolean) => {
+        if (!this.isFeatureVisible('showInCommandPalette')) {
+          return false;
+        }
+        const terminal = this.getActiveTerminalInstance();
+        if (!terminal) {
+          return false;
+        }
+        if (!checking) {
+          const capture = terminal.getCommandCapture();
+          if (capture) {
+            this.sendCommandToNote(capture);
+          } else {
+            new Notice(t('notices.terminal.noFinishedCommand'));
+          }
+        }
+        return true;
       }
     });
 
@@ -1600,6 +1649,49 @@ export default class TerminalPlugin extends Plugin {
       editor: activeEditor?.editor ?? null,
       filePath: activeEditor?.file?.path ?? this.app.workspace.getActiveFile()?.path ?? null,
     };
+  }
+
+  /** The note that receives terminal text: the last active Markdown view, else the most recent one. */
+  private getCaptureTargetView(): MarkdownView | null {
+    const last = this.lastMarkdownLeaf;
+    if (last && this.isLeafOpen(last) && last.view instanceof MarkdownView) {
+      return last.view;
+    }
+    const recent = this.app.workspace.getMostRecentLeaf(this.app.workspace.rootSplit);
+    if (recent?.view instanceof MarkdownView) {
+      return recent.view;
+    }
+    const any = this.app.workspace.getLeavesOfType('markdown')[0];
+    return any?.view instanceof MarkdownView ? any.view : null;
+  }
+
+  /** Inserts terminal text as a fenced block at the cursor of the capture target note. */
+  sendTerminalTextToNote(text: string): boolean {
+    return this.insertCaptureBlock((lineBefore) => buildTerminalCaptureBlock(text, lineBefore));
+  }
+
+  /** Inserts one command (command line, output, exit code, duration) into the capture target note. */
+  sendCommandToNote(capture: CommandCapture): boolean {
+    return this.insertCaptureBlock((lineBefore) => buildCommandCaptureBlock(capture, lineBefore));
+  }
+
+  private insertCaptureBlock(build: (lineBefore: string) => string | null): boolean {
+    const view = this.getCaptureTargetView();
+    if (!view?.file) {
+      new Notice(t('notices.terminal.noteTargetRequired'));
+      return false;
+    }
+    const editor = view.editor;
+    const cursor = editor.getCursor('to');
+    const block = build(editor.getLine(cursor.line).slice(0, cursor.ch));
+    if (!block) {
+      return false;
+    }
+    editor.replaceRange(block, cursor);
+    // Next send lands after this block, so repeated sends keep their order.
+    editor.setCursor(editor.offsetToPos(editor.posToOffset(cursor) + block.length));
+    new Notice(t('notices.terminal.sentToNote', { note: view.file.basename }));
+    return true;
   }
 
   private sendEditorSelectionToTerminal(): void {

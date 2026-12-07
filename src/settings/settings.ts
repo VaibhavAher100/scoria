@@ -86,6 +86,7 @@ export interface TerminalSettings {
   closeTabOnExit: boolean;     // Close the tab when its shell exits with code 0
   reopenClosedTerminalSeconds: number;  // Keep a closed tab's shell running this long, 0 = off
   startupCommand: string;      // Typed into each new tab's shell (not on reattach)
+  shellIntegration: boolean;   // Make PowerShell, bash and zsh emit OSC 133 command marks
   wikilinkAutocomplete: boolean;  // Show a [[ note picker in the terminal (opt-in)
   wikilinkInsertMode: 'wikilink' | 'vault-path' | 'absolute-path';  // What [[ inserts
 
@@ -374,6 +375,7 @@ export const DEFAULT_TERMINAL_SETTINGS: TerminalSettings = {
   closeTabOnExit: false,
   reopenClosedTerminalSeconds: 30,
   startupCommand: '',
+  shellIntegration: true,
   wikilinkAutocomplete: false,
   wikilinkInsertMode: 'wikilink',
   useObsidianTheme: true,

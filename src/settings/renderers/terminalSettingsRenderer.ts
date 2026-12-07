@@ -653,6 +653,17 @@ export class TerminalSettingsRenderer {
           await this.saveSettings();
         }));
 
+    // Shell integration (OSC 133 marks)
+    new Setting(container)
+      .setName(t('settingsDetails.terminal.shellIntegration'))
+      .setDesc(t('settingsDetails.terminal.shellIntegrationDesc'))
+      .addToggle(toggle => toggle
+        .setValue(this.context.plugin.settings.shellIntegration)
+        .onChange(async (value) => {
+          this.context.plugin.settings.shellIntegration = value;
+          await this.saveSettings();
+        }));
+
     // Wiki-link autocomplete
     new Setting(container)
       .setName(t('settingsDetails.terminal.wikilinkAutocomplete'))
