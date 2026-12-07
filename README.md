@@ -6,13 +6,13 @@
 
 *A secure, persistent, cross-platform terminal that lives inside Obsidian.*
 
-[![Version](https://img.shields.io/badge/version-0.1.1%20beta-7c3aed?style=for-the-badge)](./manifest.json)
+[![Version](https://img.shields.io/badge/version-0.1.2%20beta-7c3aed?style=for-the-badge)](./manifest.json)
 [![Obsidian](https://img.shields.io/badge/Obsidian-Desktop%20Only-8b5cf6?style=for-the-badge)](https://obsidian.md/)
 [![License](https://img.shields.io/badge/license-GPL--3.0-blue?style=for-the-badge)](./LICENSE)
 [![Backend](https://img.shields.io/badge/backend-Rust%20PTY-f97316?style=for-the-badge)](./rust-servers)
 [![Install](https://img.shields.io/badge/install-BRAT-22c55e?style=for-the-badge)](https://github.com/TfTHacker/obsidian42-brat)
 
-[Why Scoria](#why-scoria) · [Status](#where-this-is) · [Install](#install) · [Features](#features) · [Architecture](#architecture) · [Roadmap](#roadmap)
+[Why Scoria](#why-scoria) · [Status](#where-this-is) · [Install](#install) · [Features](#features) · [Architecture](#architecture) · [Roadmap](#roadmap) · [Report a problem](#testing-and-reporting-problems)
 
 <img src="assets/scoria-reload.gif" width="760" alt="A loop counts build steps in the Scoria terminal. Obsidian reloads its window, and the same loop keeps counting in the same shell." />
 
@@ -52,22 +52,28 @@ Honest scope: today Scoria is a *secure, persistent, cross-platform* Obsidian te
 
 ### BRAT (recommended for the beta)
 
-1. Install [BRAT](https://github.com/TfTHacker/obsidian42-brat) from the community plugins.
-2. In BRAT settings choose **Add beta plugin**.
-3. Enter `VaibhavAher100/scoria`.
-4. Enable **Scoria** in **Settings → Community plugins**.
+1. If community plugins are off, open **Settings → Community plugins** and select **Turn on community plugins**.
+2. Install [BRAT](https://github.com/TfTHacker/obsidian42-brat) from the community plugins and enable it.
+3. In BRAT settings choose **Add beta plugin**.
+4. Enter `VaibhavAher100/scoria` and select the latest version.
+5. Enable **Scoria** in **Settings → Community plugins**.
+
+On first launch Scoria downloads the PTY backend for your platform from this repo's releases. The download is about 1 MB. No local Rust toolchain is needed.
 
 ### Manual
 
-1. Download the latest release from [GitHub Releases](https://github.com/VaibhavAher100/scoria/releases).
-2. Extract `main.js`, `manifest.json`, and `styles.css` into `.obsidian/plugins/scoria/` in your vault.
-3. Reload Obsidian and enable **Scoria** in **Settings → Community plugins**.
+1. Open the [latest release](https://github.com/VaibhavAher100/scoria/releases/latest).
+2. Download `scoria-<version>.zip`. It holds the plugin files and the backends for all platforms.
+3. Extract the zip into `<your vault>/.obsidian/plugins/`. The result is a `scoria/` folder with `main.js`, `manifest.json`, `styles.css`, and `binaries/`.
+4. Restart Obsidian and enable **Scoria** in **Settings → Community plugins**.
 
-On first launch Scoria fetches the matching PTY backend for your platform from this repo's releases. No local Rust toolchain is needed to use it.
+The `.obsidian` folder is hidden on macOS and Linux. On macOS, press `Cmd+Shift+.` in Finder to show it.
 
 ### Requirements
 
-- Obsidian Desktop (Windows, macOS, or Linux)
+- Obsidian Desktop 1.8.7 or later.
+- Windows x64, macOS (Apple Silicon or Intel), or Linux (x64 or ARM64). There is no Windows ARM build.
+- Internet access on first launch for BRAT installs. The manual zip already holds the backend.
 
 ## Quick start
 
@@ -77,6 +83,25 @@ On first launch Scoria fetches the matching PTY backend for your platform from t
 4. Run a long job, reload Obsidian, and watch the shell reattach.
 5. Send a selection, the current note, or its path into the terminal.
 6. Click a `[[wikilink]]`, `obsidian://` URL, or file path printed in the output to jump to it.
+
+## Testing and reporting problems
+
+Scoria is in beta, so problem reports help a lot. Use a test vault or a vault with a backup.
+
+When something goes wrong:
+
+1. Open **Settings → Scoria → Advanced**. Under **Performance & debug**, turn on **Debug mode**.
+2. Do the steps that caused the problem again.
+3. Open the developer console: `Ctrl+Shift+I` on Windows and Linux, `Cmd+Option+I` on macOS. Select the **Console** tab.
+4. Copy the lines that mention Scoria, or take a screenshot of them.
+5. [Open an issue](https://github.com/VaibhavAher100/scoria/issues/new) with this information:
+   - Your OS and version, and the Obsidian version (**Settings → About**).
+   - The Scoria version (**Settings → Community plugins**).
+   - The shell you use (PowerShell, cmd, Git Bash, WSL, bash, zsh).
+   - The steps to make the problem occur, what you expected, and what occurred.
+   - The console output from step 4.
+
+If a terminal stops responding, run **Scoria: Stop terminal server** from the command palette, then open a new terminal. Tell us if this was necessary.
 
 ## Features
 
