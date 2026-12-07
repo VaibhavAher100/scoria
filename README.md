@@ -6,7 +6,7 @@
 
 *A secure, persistent, cross-platform terminal that lives inside Obsidian.*
 
-[![Version](https://img.shields.io/badge/version-0.1.2%20beta-7c3aed?style=for-the-badge)](./manifest.json)
+[![Version](https://img.shields.io/badge/version-0.2.0%20beta-7c3aed?style=for-the-badge)](./manifest.json)
 [![Obsidian](https://img.shields.io/badge/Obsidian-Desktop%20Only-8b5cf6?style=for-the-badge)](https://obsidian.md/)
 [![License](https://img.shields.io/badge/license-GPL--3.0-blue?style=for-the-badge)](./LICENSE)
 [![Backend](https://img.shields.io/badge/backend-Rust%20PTY-f97316?style=for-the-badge)](./rust-servers)
@@ -152,6 +152,7 @@ If a terminal stops responding, run **Scoria: Stop terminal server** from the co
 - **Reload-surviving sessions** through a persistent daemon, with bounded replay of missed output on reattach.
 - **Own-host binary provenance** - the backend comes only from this project's GitHub Releases and is checked against a SHA-256 hash pinned inside the plugin. A download that does not match is deleted and never runs; at startup, a backend that does not match the pin is downloaded again. Offline mode skips this check (see [Privacy](#privacy-and-network-access)).
 - **Vault-aware terminals** - launch in a note's folder, `[[` wikilink autocomplete at the prompt (opt-in in settings), clickable `[[wikilinks]]` and `obsidian://` links in output, copy-on-select.
+- **Terminal to note** - right-click a command to put the command, its output, its exit code and its duration into the last open note as a code block, or send any selection. Shell integration (OSC 133, on by default) marks each prompt and command in PowerShell, and in bash and zsh on Linux and macOS; a green or red bar shows each command's result. Your own profile and rc files still load first. To turn it off, use the setting "Shell integration" or set your own shell arguments.
 
 ### Inherited from Termy
 
